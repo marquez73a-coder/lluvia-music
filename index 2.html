@@ -1,0 +1,268 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Lluvia Music">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<title>Lluvia Music</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+body{background:#000;color:#eee;font-family:-apple-system,system-ui,sans-serif;min-height:100vh;padding:calc(env(safe-area-inset-top) + 12px) 16px 40px}
+main{max-width:560px;margin:auto;position:relative;z-index:1}
+#lluvia{position:fixed;inset:0;pointer-events:none;opacity:.35}
+h1{font-size:1.5rem;margin-bottom:12px;color:#9fd0ff}
+button,input{font:inherit;font-size:16px;border-radius:12px;border:1px solid #2a2a33;background:#101014;color:#eee;padding:10px 14px}
+input{width:100%;min-width:0}
+button.on{background:#9fd0ff;color:#000}
+.fila{display:flex;gap:8px;margin:8px 0}
+.centro{justify-content:center;flex-wrap:wrap}
+#escena{min-height:230px;display:flex;gap:14px;align-items:center;justify-content:center;margin:16px 0}
+#disco{width:230px;height:230px;flex:none;border-radius:50%;border:0;padding:0;position:relative;background:repeating-radial-gradient(circle,#1c1c20 0 2px,#08080a 3px 5px);box-shadow:0 0 30px #9fd0ff33;animation:giro 4s linear infinite;animation-play-state:paused}
+#disco img{position:absolute;width:42%;height:42%;left:29%;top:29%;border-radius:50%;object-fit:cover;background:#223}
+#disco::after{content:"";position:absolute;width:10px;height:10px;left:calc(50% - 5px);top:calc(50% - 5px);border-radius:50%;background:#000}
+#disco.gira{animation-play-state:running}
+@keyframes giro{to{transform:rotate(360deg)}}
+#portada{width:100%;max-width:320px;aspect-ratio:1;object-fit:cover;border-radius:18px;background:#111}
+#letra{flex:1;height:230px;overflow-y:auto;position:relative;text-align:center;scrollbar-width:none}
+#letra p{padding:6px 0;color:#666;transition:.2s}
+#letra p.act{color:#fff;font-weight:700;font-size:1.15em}
+.m-vinilo #portada,.m-letra #disco,.m-letra #portada,.m-portada #disco,.m-portada #letra{display:none}
+.m-vinilo #disco{width:min(48vw,230px);height:min(48vw,230px)}
+.m-letra #letra{height:360px;font-size:1.15rem}
+#titulo{text-align:center;font-weight:700}
+#artista{text-align:center;color:#888;font-size:.9rem}
+#barra{width:100%;accent-color:#9fd0ff;margin:12px 0}
+.cancion{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid #18181d}
+.cancion img{width:48px;height:48px;object-fit:cover;border-radius:8px}
+.cancion div{flex:1;min-width:0;font-size:.9rem;cursor:pointer}
+.cancion small{display:block;color:#888}
+#yt{width:200px;height:200px;margin:24px auto 0;border-radius:12px;overflow:hidden;background:#0a0a0c}
+#aviso{color:#ffd28a;font-size:.85rem;text-align:center;min-height:1.2em;margin:6px 0}
+details{margin-top:20px;color:#999;font-size:.9rem}
+</style>
+</head>
+<body>
+<canvas id="lluvia"></canvas>
+<main>
+<h1>☔ Lluvia Music</h1>
+<form id="buscar" class="fila"><input id="q" placeholder="Busca K-pop o pega un enlace de YouTube"><button>Buscar</button></form>
+<div id="aviso"></div>
+
+<div id="escena" class="m-vinilo">
+  <button id="disco" aria-label="Pausar o continuar"><img id="centroImg" alt=""></button>
+  <img id="portada" alt="Portada">
+  <div id="letra"><p>Elige una canción 🎧</p></div>
+</div>
+<div id="titulo">Nada sonando</div>
+<div id="artista"></div>
+<input id="barra" type="range" min="0" max="1000" value="0" aria-label="Avance">
+<div class="fila centro">
+  <button id="ant">⏮</button><button id="play">⏯</button><button id="sig">⏭</button><button id="fav">♡</button>
+</div>
+<div class="fila centro" id="modos">
+  <button data-m="vinilo" class="on">Vinilo</button><button data-m="letra">Letra</button><button data-m="portada">Portada</button>
+</div>
+<div class="fila centro">
+  <button data-l="res" class="on">Resultados</button><button data-l="favs">Favoritas</button>
+</div>
+<div id="lista"></div>
+
+<div id="yt"><div id="player"></div></div>
+
+<details>
+  <summary>Ajustes</summary>
+  <p>Clave de API de YouTube (se guarda solo en este teléfono):</p>
+  <div class="fila"><input id="clave" type="password" autocomplete="off"><button id="guardar">Guardar</button></div>
+</details>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const leer = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
+const poner = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
+const aviso = t => $('aviso').textContent = t;
+let player, listo = false, resultados = [], favs = leer('favs', []), vista = 'res';
+let cola = [], pos = -1, actual = null, lineas = [], activa = -1, pedido = 0;
+
+window.onYouTubeIframeAPIReady = () => {
+  player = new YT.Player('player', {
+    width: 200, height: 200,
+    playerVars: { playsinline: 1, rel: 0 },
+    events: {
+      onReady: () => listo = true,
+      onStateChange: e => {
+        $('disco').classList.toggle('gira', e.data === 1);
+        if (e.data === 0) saltar(1);
+        if (e.data === 1 && actual && actual.enlace) completarEnlace();
+      },
+      onError: () => aviso('Esta canción no se puede reproducir aquí. Prueba otra versión.')
+    }
+  });
+};
+
+// Quita textos como (Official MV) para buscar mejor la letra
+const limpiar = t => t.replace(/\(.*?(official|video|mv|audio|lyric).*?\)|\[.*?\]/gi, '')
+  .replace(/official|m\/v|\bMV\b/gi, '').replace(/['"‘’“”]/g, ' ').replace(/\s+/g, ' ').trim();
+const texto = s => new DOMParser().parseFromString(s, 'text/html').documentElement.textContent;
+
+$('buscar').onsubmit = async e => {
+  e.preventDefault();
+  const q = $('q').value.trim();
+  if (!q) return;
+  aviso('');
+  const id = q.match(/(?:youtu\.be\/|[?&]v=|shorts\/)([\w-]{11})/);
+  if (id) {
+    const c = { id: id[1], titulo: 'Cargando…', artista: '', img: `https://i.ytimg.com/vi/${id[1]}/hqdefault.jpg`, enlace: true };
+    return tocar([c], 0);
+  }
+  const clave = leer('clave', '');
+  if (!clave) return aviso('Pega un enlace de YouTube, o guarda tu clave en Ajustes para buscar.');
+  aviso('Buscando…');
+  try {
+    const p = new URLSearchParams({ part: 'snippet', type: 'video', videoCategoryId: '10', videoEmbeddable: 'true', maxResults: '15', q, key: clave });
+    const r = await fetch('https://www.googleapis.com/youtube/v3/search?' + p);
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error?.message);
+    resultados = d.items.map(i => ({
+      id: i.id.videoId, titulo: texto(i.snippet.title),
+      artista: texto(i.snippet.channelTitle).replace(/ - Topic$/, ''),
+      img: i.snippet.thumbnails.high.url
+    }));
+    aviso(resultados.length ? '' : 'No encontré nada.');
+    ver('res');
+  } catch { aviso('No se pudo buscar. Revisa tu clave, tu internet o el límite diario.'); }
+};
+
+function tocar(lista, i) {
+  if (!listo) return aviso(!location.protocol.startsWith('http')
+    ? 'YouTube no funciona si abres el archivo directamente. Abre el enlace de tu página en Safari.'
+    : window.YT ? 'El reproductor no responde. Recarga la página y prueba en Safari.'
+    : 'No cargó YouTube. Revisa tu internet o bloqueadores y recarga la página.');
+  cola = [...lista]; pos = i; actual = cola[i];
+  player.loadVideoById(actual.id);
+  pintar();
+  if (!actual.enlace) buscarLetra(actual);
+}
+
+function completarEnlace() {
+  const d = player.getVideoData();
+  if (!d.title) return;
+  Object.assign(actual, { titulo: d.title, artista: d.author.replace(/ - Topic$/, ''), enlace: false });
+  pintar(); buscarLetra(actual);
+}
+
+function pintar() {
+  $('titulo').textContent = actual.titulo;
+  $('artista').textContent = actual.artista;
+  $('centroImg').src = $('portada').src = actual.img;
+  $('fav').textContent = favs.some(f => f.id === actual.id) ? '♥' : '♡';
+}
+
+function mensajeLetra(t) {
+  const p = document.createElement('p'); p.textContent = t;
+  $('letra').replaceChildren(p);
+}
+
+async function buscarLetra(c) {
+  const n = ++pedido;
+  lineas = []; activa = -1; $('letra').scrollTop = 0;
+  mensajeLetra('Buscando letra…');
+  try {
+    const titulo = limpiar(c.titulo);
+    const q = titulo.toLowerCase().includes(c.artista.toLowerCase()) ? titulo : `${c.artista} ${titulo}`;
+    const r = await fetch('https://lrclib.net/api/search?q=' + encodeURIComponent(q));
+    const d = await r.json();
+    if (n !== pedido) return;
+    const dur = player.getDuration() || 0;
+    const sync = d.filter(x => x.syncedLyrics)
+      .sort((a, b) => dur ? Math.abs(a.duration - dur) - Math.abs(b.duration - dur) : 0)[0];
+    const x = sync || d.find(x => x.plainLyrics);
+    if (!x) return mensajeLetra('No encontré la letra de esta canción.');
+    const filas = (sync ? x.syncedLyrics : x.plainLyrics).split('\n').map(l => {
+      const m = sync && l.match(/^\[(\d+):(\d+(?:\.\d+)?)\](.*)/);
+      return m ? { t: m[1] * 60 + +m[2], s: m[3].trim() || '♪' } : { t: null, s: l };
+    });
+    $('letra').replaceChildren(...filas.map(f => {
+      const p = document.createElement('p'); p.textContent = f.s; f.el = p; return p;
+    }));
+    lineas = filas.filter(f => f.t !== null);
+  } catch { if (n === pedido) mensajeLetra('No se pudo cargar la letra.'); }
+}
+
+function alternar() {
+  if (!listo || !actual) return;
+  player.getPlayerState() === 1 ? player.pauseVideo() : player.playVideo();
+}
+const saltar = d => { if (cola[pos + d]) tocar(cola, pos + d) };
+
+$('disco').onclick = $('play').onclick = alternar;
+$('ant').onclick = () => saltar(-1);
+$('sig').onclick = () => saltar(1);
+$('barra').onchange = e => { if (actual) player.seekTo(e.target.value / 1000 * player.getDuration(), true) };
+$('fav').onclick = () => {
+  if (!actual || actual.enlace) return;
+  favs = favs.some(f => f.id === actual.id) ? favs.filter(f => f.id !== actual.id) : [...favs, actual];
+  poner('favs', favs); pintar(); ver(vista);
+};
+
+function ver(v) {
+  vista = v;
+  document.querySelectorAll('[data-l]').forEach(b => b.classList.toggle('on', b.dataset.l === v));
+  const lista = v === 'res' ? resultados : favs;
+  $('lista').replaceChildren(...lista.map((c, i) => {
+    const fila = document.createElement('div'); fila.className = 'cancion';
+    const img = document.createElement('img'); img.src = c.img; img.alt = '';
+    const info = document.createElement('div'); info.textContent = c.titulo;
+    const s = document.createElement('small'); s.textContent = c.artista; info.append(s);
+    fila.append(img, info);
+    fila.onclick = () => tocar(lista, i);
+    return fila;
+  }));
+}
+document.querySelectorAll('[data-l]').forEach(b => b.onclick = () => ver(b.dataset.l));
+document.querySelectorAll('[data-m]').forEach(b => b.onclick = () => {
+  $('escena').className = 'm-' + b.dataset.m;
+  document.querySelectorAll('[data-m]').forEach(x => x.classList.toggle('on', x === b));
+});
+$('guardar').onclick = () => { poner('clave', $('clave').value.trim()); $('clave').value = ''; aviso('Clave guardada ✔') };
+
+// Sincroniza letra y barra
+setInterval(() => {
+  if (!listo || !actual) return;
+  const t = player.getCurrentTime() || 0, d = player.getDuration() || 0;
+  if (d && document.activeElement !== $('barra')) $('barra').value = t / d * 1000;
+  let i = -1;
+  while (lineas[i + 1] && lineas[i + 1].t <= t) i++;
+  if (i !== activa) {
+    lineas[activa]?.el.classList.remove('act');
+    activa = i;
+    const el = lineas[i]?.el;
+    if (el) { el.classList.add('act'); $('letra').scrollTo({ top: el.offsetTop - $('letra').clientHeight / 2, behavior: 'smooth' }) }
+  }
+}, 300);
+
+// Lluvia de fondo
+const c = $('lluvia'), g = c.getContext('2d');
+let gotas = [];
+function medir() {
+  c.width = innerWidth; c.height = innerHeight;
+  gotas = Array.from({ length: 70 }, () => ({ x: Math.random() * c.width, y: Math.random() * c.height, v: 4 + Math.random() * 6 }));
+}
+function llover() {
+  g.clearRect(0, 0, c.width, c.height);
+  g.strokeStyle = '#6ea8e0'; g.beginPath();
+  for (const d of gotas) {
+    g.moveTo(d.x, d.y); g.lineTo(d.x, d.y + d.v * 2);
+    d.y = d.y > c.height ? -20 : d.y + d.v;
+  }
+  g.stroke(); requestAnimationFrame(llover);
+}
+addEventListener('resize', medir); medir(); llover();
+ver('res');
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+</body>
+</html>
